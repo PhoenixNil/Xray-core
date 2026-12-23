@@ -12,13 +12,12 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/xtls/xray-core/app/routing"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 	"github.com/xtls/xray-core/common/bytespool"
 	"github.com/xtls/xray-core/common/errors"
 	"github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/features/routing"
-	"github.com/xtls/xray-core/transport"
 	"github.com/xtls/xray-core/transport/internet/stat"
 )
 
@@ -159,7 +158,7 @@ func (s *session) handleFirstUDPFrame(ctx context.Context, st *stream, br *buf.B
 		// Routing follows the destination in the UoT request. Datagrams addressed
 		// elsewhere still reach the right peer, because the dispatched link carries
 		// each buffer's own destination in buf.Buffer.UDP.
-		st.link = &transport.Link{
+		st.link = &buf.Link{
 			Reader: link.Reader,
 			Writer: &uotReassembler{writer: link.Writer, connectDest: connectDest},
 		}
@@ -182,7 +181,7 @@ func (s *session) handleFirstUDPFrame(ctx context.Context, st *stream, br *buf.B
 
 // pumpDownlink relays the dispatched link back to the peer. A non-nil udpTarget
 // marks the stream as udp-over-tcp, so every datagram gets framed on the way out.
-func (s *session) pumpDownlink(ctx context.Context, sid uint32, link *transport.Link, udpTarget *net.Destination, connect bool) {
+func (s *session) pumpDownlink(ctx context.Context, sid uint32, link *buf.Link, udpTarget *net.Destination, connect bool) {
 	defer func() {
 		s.streamsMu.Lock()
 		st := s.streams[sid]

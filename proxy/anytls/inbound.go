@@ -8,19 +8,19 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xtls/xray-core/app/policy"
+	"github.com/xtls/xray-core/app/routing"
 	"github.com/xtls/xray-core/common/buf"
 	"github.com/xtls/xray-core/common/errors"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/protocol"
 	sessionctx "github.com/xtls/xray-core/common/session"
-	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/policy"
-	"github.com/xtls/xray-core/features/routing"
+	"github.com/xtls/xray-core/core/runtime"
 	"github.com/xtls/xray-core/transport/internet/stat"
 )
 
 type Server struct {
-	policyManager policy.Manager
+	policyManager *policy.Instance
 	users         map[[32]byte]*protocol.MemoryUser
 	usersByEmail  map[string]*protocol.MemoryUser
 	userMu        sync.RWMutex
@@ -28,9 +28,8 @@ type Server struct {
 }
 
 func NewServer(ctx context.Context, config *ServerConfig) (*Server, error) {
-	v := core.MustFromContext(ctx)
 	s := &Server{
-		policyManager: v.GetFeature(policy.ManagerType()).(policy.Manager),
+		policyManager: runtime.MustFromContext(ctx).Policy,
 		users:         make(map[[32]byte]*protocol.MemoryUser),
 		usersByEmail:  make(map[string]*protocol.MemoryUser),
 		paddingScheme: config.PaddingScheme,

@@ -9,8 +9,7 @@ import (
 
 	"github.com/xtls/xray-core/common/buf"
 	"github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/transport"
-	"github.com/xtls/xray-core/transport/pipe"
+	"github.com/xtls/xray-core/common/pipe"
 )
 
 // wireFrame encodes one anytls frame as it appears on the wire.
@@ -103,7 +102,7 @@ func TestReadLoopLocalWriteErrorFinishesOnlyThatStream(t *testing.T) {
 	c, s := newPooledTestSession()
 	uplink, _ := pipe.New(pipe.WithoutSizeLimit())
 	st, err := s.openStream(context.Background(), net.TCPDestination(net.ParseAddress("example.com"), 443),
-		&transport.Link{Reader: uplink, Writer: failingWriter{}})
+		&buf.Link{Reader: uplink, Writer: failingWriter{}})
 	if err != nil {
 		t.Fatalf("openStream: %v", err)
 	}

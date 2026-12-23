@@ -10,8 +10,7 @@ import (
 
 	"github.com/xtls/xray-core/common/buf"
 	"github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/transport"
-	"github.com/xtls/xray-core/transport/pipe"
+	"github.com/xtls/xray-core/common/pipe"
 )
 
 // newPooledTestSession builds a client session wired to a recording writer,
@@ -39,9 +38,9 @@ func newPooledTestSession() (*Client, *session) {
 	return c, s
 }
 
-func newTestLink() *transport.Link {
+func newTestLink() *buf.Link {
 	r, w := pipe.New(pipe.WithoutSizeLimit())
-	return &transport.Link{Reader: r, Writer: w}
+	return &buf.Link{Reader: r, Writer: w}
 }
 
 // A FIN can arrive the instant the SYN is on the wire, so the stream must carry
@@ -119,6 +118,8 @@ func TestClientCloseStopsCleanupAndClosesSessions(t *testing.T) {
 		if err := c.idleCleanup.Start(); err != nil {
 			t.Fatal(err)
 		}
+		time.Sleep(time.Second)
+		synctest.Wait()
 		for range 2 {
 			if err := c.Close(); err != nil {
 				t.Fatal(err)
@@ -127,7 +128,7 @@ func TestClientCloseStopsCleanupAndClosesSessions(t *testing.T) {
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
 		if calls != 1 {
-			t.Errorf("cleanup ran %d times, want only the call from Start", calls)
+			t.Errorf("cleanup ran %d times, want only the one before Close", calls)
 		}
 		if !s.isClosed() {
 			t.Fatal("session is still open")

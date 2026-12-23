@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	proxyman "github.com/xtls/xray-core/app/proxyman/outbound"
 	"github.com/xtls/xray-core/common/buf"
 	"github.com/xtls/xray-core/common/errors"
 	"github.com/xtls/xray-core/common/net"
@@ -16,10 +17,6 @@ import (
 	"github.com/xtls/xray-core/common/retry"
 	sessionctx "github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/common/task"
-	core "github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/policy"
-	"github.com/xtls/xray-core/transport"
-	"github.com/xtls/xray-core/transport/internet"
 	"github.com/xtls/xray-core/transport/internet/stat"
 )
 
@@ -33,8 +30,8 @@ const (
 )
 
 type Client struct {
-	server        *protocol.ServerSpec
-	policyManager policy.Manager
+	parent *proxyman.Handler
+	server *protocol.ServerSpec
 
 	idleCleanup        task.Periodic
 	idleSessionTimeout time.Duration
@@ -74,10 +71,9 @@ func NewClient(ctx context.Context, config *ClientConfig) (*Client, error) {
 		return nil, errors.New("anytls: invalid account type")
 	}
 
-	v := core.MustFromContext(ctx)
 	client := &Client{
+		parent:             proxyman.FromContext(ctx),
 		server:             server,
-		policyManager:      v.GetFeature(policy.ManagerType()).(policy.Manager),
 		idleSessionTimeout: defaultIdleSessionTimeout,
 		minIdleSession:     defaultMinIdleSession,
 		paddingScheme:      getDefaultPaddingScheme(),
@@ -161,19 +157,33 @@ func (c *Client) takeIdleSession() (*session, error) {
 }
 
 // newSession dials the server and completes anytls authentication.
-func (c *Client) newSession(ctx context.Context, dialer internet.Dialer, dest net.Destination) (*session, error) {
+func (c *Client) newSession(ctx context.Context, dest net.Destination) (*session, error) {
 	seq := c.sessionSeq.Add(1)
 	scheme, authPadding := c.currentPadding()
+
+	// The session goes back to the pool and outlives the request that opens it,
+	// but that request's context is cancelled the moment Process returns, and
+	// some transports (gRPC) end the connection with the context it was dialed
+	// with. So the request can only cancel the dial itself; from then on connCtx
+	// lives as long as the session.
+	connCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stopCaller := context.AfterFunc(ctx, cancel)
 	var conn stat.Connection
 	err := retry.ExponentialBackoff(5, 100).On(func() error {
-		rawConn, err := dialer.Dial(ctx, dest)
+		rawConn, err := c.parent.Transport.Dial(connCtx, dest)
 		if err != nil {
 			return err
 		}
-		conn = rawConn
+		conn = c.parent.WrapStatConn(rawConn)
 		return nil
 	})
+	if !stopCaller() && err == nil {
+		// Cancelled just as the dial succeeded: connCtx is already done.
+		conn.Close()
+		err = ctx.Err()
+	}
 	if err != nil {
+		cancel()
 		return nil, errors.New("anytls: failed to establish connection").Base(err)
 	}
 
@@ -194,6 +204,7 @@ func (c *Client) newSession(ctx context.Context, dialer internet.Dialer, dest ne
 	sess.pktCounter.Store(1)
 	sess.peerVersion.Store(1)
 	sess.dieHook = func() {
+		cancel()
 		c.sessionsMu.Lock()
 		delete(c.sessions, sess.seq)
 		c.sessionsMu.Unlock()
@@ -202,6 +213,7 @@ func (c *Client) newSession(ctx context.Context, dialer internet.Dialer, dest ne
 	if c.sessions == nil {
 		c.sessionsMu.Unlock()
 		conn.Close()
+		cancel()
 		return nil, io.ErrClosedPipe
 	}
 	c.sessions[seq] = sess
@@ -221,14 +233,14 @@ func (c *Client) newSession(ctx context.Context, dialer internet.Dialer, dest ne
 	errors.LogDebug(ctx, "anytls: new session created, seq=", seq)
 
 	go func() {
-		if err := sess.readLoop(ctx); err != nil && !sess.isClosed() {
+		if err := sess.readLoop(connCtx); err != nil && !sess.isClosed() {
 			sess.close(err)
 		}
 	}()
 	return sess, nil
 }
 
-func (c *Client) Process(ctx context.Context, link *transport.Link, dialer internet.Dialer) error {
+func (c *Client) Process(ctx context.Context, link *buf.Link) error {
 	outbounds := sessionctx.OutboundsFromContext(ctx)
 	ob := outbounds[len(outbounds)-1]
 	if !ob.Target.IsValid() {
@@ -252,7 +264,7 @@ func (c *Client) Process(ctx context.Context, link *transport.Link, dialer inter
 		}
 		reused := sess != nil
 		if !reused {
-			sess, err = c.newSession(ctx, dialer, dest)
+			sess, err = c.newSession(ctx, dest)
 			if err != nil {
 				return err
 			}

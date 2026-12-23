@@ -4,13 +4,13 @@ import (
 	"sync"
 
 	"github.com/xtls/xray-core/common"
+	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/transport"
 )
 
 type stream struct {
 	sid  uint32
-	link *transport.Link
+	link *buf.Link
 
 	done     chan struct{}
 	doneOnce sync.Once
@@ -22,7 +22,7 @@ type stream struct {
 	udpTarget *xnet.Destination
 }
 
-func newStream(sid uint32, link *transport.Link) *stream {
+func newStream(sid uint32, link *buf.Link) *stream {
 	return &stream{
 		sid:  sid,
 		link: link,
