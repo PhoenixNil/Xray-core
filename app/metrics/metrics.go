@@ -11,20 +11,18 @@ import (
 	"strings"
 
 	"github.com/xtls/xray-core/app/observatory"
-	"github.com/xtls/xray-core/common"
+	"github.com/xtls/xray-core/app/outbound"
+	feature_stats "github.com/xtls/xray-core/app/stats"
 	"github.com/xtls/xray-core/common/errors"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/signal/done"
-	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/extension"
-	"github.com/xtls/xray-core/features/outbound"
-	feature_stats "github.com/xtls/xray-core/features/stats"
 )
 
 type MetricsHandler struct {
-	ohm          outbound.Manager
-	statsManager feature_stats.Manager
 	ctx          context.Context
+	ohm          outbound.Manager
+	statsManager *feature_stats.Instance
+	observer     observatory.Observatory
 	tag          string
 	listen       string
 	tcpListener  xnet.Listener
@@ -33,21 +31,15 @@ type MetricsHandler struct {
 }
 
 // NewMetricsHandler creates a new MetricsHandler based on the given config.
-func NewMetricsHandler(ctx context.Context, config *Config) (*MetricsHandler, error) {
-	c := &MetricsHandler{
-		ctx:    ctx,
-		tag:    config.Tag,
-		listen: config.Listen,
+func NewMetricsHandler(ctx context.Context, config *Config, manager outbound.Manager, stats *feature_stats.Instance, observer observatory.Observatory) *MetricsHandler {
+	return &MetricsHandler{
+		ctx:          ctx,
+		ohm:          manager,
+		statsManager: stats,
+		observer:     observer,
+		tag:          config.Tag,
+		listen:       config.Listen,
 	}
-	common.Must(core.RequireFeatures(ctx, func(om outbound.Manager, sm feature_stats.Manager) {
-		c.statsManager = sm
-		c.ohm = om
-	}))
-	return c, nil
-}
-
-func (p *MetricsHandler) Type() interface{} {
-	return (*MetricsHandler)(nil)
 }
 
 func (p *MetricsHandler) Start() error {
@@ -61,7 +53,7 @@ func (p *MetricsHandler) Start() error {
 			return err
 		}
 		p.tcpListener = TCPlistener
-		errors.LogInfo(context.Background(), "Metrics server listening on ", p.listen)
+		errors.LogInfo(p.ctx, "Metrics server listening on ", p.listen)
 
 		go p.serve(TCPlistener, server)
 	}
@@ -81,16 +73,16 @@ func (p *MetricsHandler) Start() error {
 
 	go p.serve(listener, server)
 
-	if err := p.ohm.RemoveHandler(context.Background(), p.tag); err != nil {
-		errors.LogInfo(context.Background(), "failed to remove existing handler")
+	if err := p.ohm.RemoveHandler(p.ctx, p.tag); err != nil {
+		errors.LogInfo(p.ctx, "failed to remove existing handler")
 	}
 
-	if err := p.ohm.AddHandler(context.Background(), &Outbound{
+	if err := p.ohm.AddHandler(p.ctx, &Outbound{
 		tag:      p.tag,
 		listener: listener,
 	}); err != nil {
 		if closeErr := p.Close(); closeErr != nil {
-			errors.LogErrorInner(context.Background(), closeErr, "failed to close metrics server after start failure")
+			errors.LogErrorInner(p.ctx, closeErr, "failed to close metrics server after start failure")
 		}
 		return err
 	}
@@ -115,8 +107,8 @@ func (p *MetricsHandler) Close() error {
 		p.server = nil
 	}
 	if p.ohm != nil && p.tag != "" {
-		if err := p.ohm.RemoveHandler(context.Background(), p.tag); err != nil {
-			errors.LogInfo(context.Background(), "failed to remove metrics handler")
+		if err := p.ohm.RemoveHandler(p.ctx, p.tag); err != nil {
+			errors.LogInfo(p.ctx, "failed to remove metrics handler")
 		}
 	}
 	return errors.Combine(errs...)
@@ -124,7 +116,7 @@ func (p *MetricsHandler) Close() error {
 
 func (p *MetricsHandler) serve(listener xnet.Listener, server *http.Server) {
 	if err := server.Serve(listener); err != nil && !isClosedListenerError(err) {
-		errors.LogErrorInner(context.Background(), err, "failed to start metrics server")
+		errors.LogErrorInner(p.ctx, err, "failed to start metrics server")
 	}
 }
 
@@ -210,13 +202,11 @@ func (p *MetricsHandler) stats() map[string]map[string]map[string]int64 {
 }
 
 func (p *MetricsHandler) observatoryStatus() interface{} {
-	feature := core.MustFromContext(p.ctx).GetFeature(extension.ObservatoryType())
-	if feature == nil {
+	if p.observer == nil {
 		return nil
 	}
-	observatoryFeature := feature.(extension.Observatory)
 	resp := map[string]*observatory.OutboundStatus{}
-	if o, err := observatoryFeature.GetObservation(context.Background()); err != nil {
+	if o, err := p.observer.GetObservation(p.ctx); err != nil {
 		return err
 	} else {
 		for _, x := range o.(*observatory.ObservationResult).GetStatus() {
@@ -224,10 +214,4 @@ func (p *MetricsHandler) observatoryStatus() interface{} {
 		}
 	}
 	return resp
-}
-
-func init() {
-	common.Must(common.RegisterConfig((*Config)(nil), func(ctx context.Context, cfg interface{}) (interface{}, error) {
-		return NewMetricsHandler(ctx, cfg.(*Config))
-	}))
 }
