@@ -75,7 +75,7 @@ func serveEcho(conn net.Conn) {
 
 func newRequestContext() (context.Context, context.CancelFunc) {
 	ob := &sessionctx.Outbound{Target: net.TCPDestination(net.ParseAddress("example.com"), 443)}
-	return context.WithCancel(sessionctx.ContextWithOutbounds(context.Background(), []*sessionctx.Outbound{ob}))
+	return context.WithCancel(sessionctx.ContextWithOutbound(context.Background(), ob))
 }
 
 // echoRequest runs one request the way the outbound handler does: its context is

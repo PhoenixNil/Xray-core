@@ -240,14 +240,15 @@ func (c *Client) newSession(ctx context.Context, dest net.Destination) (*session
 	return sess, nil
 }
 
+func (c *Client) Name() string {
+	return protocolName
+}
+
 func (c *Client) Process(ctx context.Context, link *buf.Link) error {
-	outbounds := sessionctx.OutboundsFromContext(ctx)
-	ob := outbounds[len(outbounds)-1]
+	ob := sessionctx.OutboundFromContext(ctx)
 	if !ob.Target.IsValid() {
 		return errors.New("target not specified")
 	}
-	ob.Name = "anytls"
-	ob.CanSpliceCopy = 3
 	destination := ob.Target
 	dest := c.server.Destination
 
